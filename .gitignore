@@ -1,0 +1,33 @@
+# ── Fichiers d'environnement — JAMAIS committés ──────────────
+# Toutes les valeurs (config + secrets) vivent dans Jenkins credentials.
+# Les fichiers *.env.example sont de la documentation (pas des valeurs réelles),
+# ils sont committés intentionnellement — cf. exception ci-dessous.
+.env
+.env.*
+!*.env.example       # ← exception : les templates de doc restent dans le repo
+
+# Node
+node_modules/
+dist/
+.next/
+out/
+
+# Prisma
+*.db
+*.sqlite
+
+# Logs
+*.log
+logs/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Coverage
+coverage/

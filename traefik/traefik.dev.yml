@@ -1,0 +1,23 @@
+# Traefik static config — LOCAL DEV
+# No SSL, dashboard accessible, Docker provider enabled
+
+api:
+  dashboard: true
+  insecure: true   # Dashboard on :8080 without auth (dev only)
+
+providers:
+  docker:
+    exposedByDefault: false
+    network: nova_dev_net
+  file:
+    directory: /traefik/dynamic
+    watch: true
+
+entryPoints:
+  web:
+    address: ":80"
+
+log:
+  level: DEBUG
+
+accessLog: {}

@@ -1,0 +1,167 @@
+# ============================================================
+# Nova Stack — LOCAL DEV
+# Usage: docker compose -f docker-compose.dev.yml up --build
+#
+# Domains (add to /etc/hosts or C:\Windows\System32\drivers\etc\hosts):
+#   127.0.0.1  nova.localhost api.nova.localhost traefik.localhost
+#
+# URLs:
+#   Frontend  → http://nova.localhost  (also :3000 direct)
+#   Backend   → http://api.nova.localhost  (also :4000 direct)
+#   Traefik   → http://traefik.localhost:8080
+#   MinIO UI  → http://localhost:9001
+# ============================================================
+
+name: nova-stack-dev
+
+services:
+  # ── Reverse proxy ──────────────────────────────────────────
+  traefik:
+    image: traefik:v3.1
+    ports:
+      - "80:80"
+      - "8080:8080"   # Dashboard (dev only)
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik/traefik.dev.yml:/etc/traefik/traefik.yml:ro
+      - ./traefik/dynamic:/traefik/dynamic:ro
+    networks: [nova_dev_net]
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.dashboard.rule=Host(`traefik.localhost`)"
+      - "traefik.http.routers.dashboard.service=api@internal"
+
+  # ── Frontend ───────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      target: development
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+    environment:
+      NEXTAUTH_URL: http://nova.localhost
+      NEXTAUTH_SECRET: dev_nextauth_secret_change_me
+      NEXT_PUBLIC_API_URL: http://api.nova.localhost
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+    ports:
+      - "3000:3000"   # Direct access fallback
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks: [nova_dev_net]
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.nova-frontend-dev.rule=Host(`nova.localhost`)"
+      - "traefik.http.routers.nova-frontend-dev.entrypoints=web"
+      - "traefik.http.services.nova-frontend-dev.loadbalancer.server.port=3000"
+
+  # ── Backend ────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      target: development
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+    environment:
+      NODE_ENV: development
+      BACKEND_PORT: 4000
+      APP_URL: http://nova.localhost
+      DATABASE_URL: postgresql://nova:secret@postgres:5432/nova_dev?schema=public
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      JWT_SECRET: dev_jwt_secret_change_me_min_64_chars_xxxxxxxxxxxxxxxxxxxxxxxxxx
+      JWT_REFRESH_SECRET: dev_refresh_secret_change_me_min_64_chars_xxxxxxxxxxxxxxxx
+      JWT_ACCESS_EXPIRES_IN: 15m
+      JWT_REFRESH_EXPIRES_IN: 7d
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_CALLBACK_URL: http://api.nova.localhost/api/v1/auth/google/callback
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_FROM: noreply@nova.localhost
+      MINIO_ENDPOINT: minio
+      MINIO_PORT: 9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+      THROTTLE_TTL: 60
+      THROTTLE_LIMIT: 200
+    ports:
+      - "4000:4000"   # Direct access fallback
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    networks: [nova_dev_net]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:4000/api/v1/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.nova-backend-dev.rule=Host(`api.nova.localhost`)"
+      - "traefik.http.routers.nova-backend-dev.entrypoints=web"
+      - "traefik.http.services.nova-backend-dev.loadbalancer.server.port=4000"
+
+  # ── Databases & services ───────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: nova
+      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: nova_dev
+    volumes:
+      - nova_dev_postgres:/var/lib/postgresql/data
+      - ./scripts/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "5432:5432"   # Accessible from host (Prisma Studio, pgAdmin, etc.)
+    networks: [nova_dev_net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nova -d nova_dev"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - nova_dev_redis:/data
+    ports:
+      - "6379:6379"
+    networks: [nova_dev_net]
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    volumes:
+      - nova_dev_minio:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"   # MinIO Console
+    networks: [nova_dev_net]
+
+  # ── Mail catcher (dev only) ────────────────────────────────
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "8025:8025"   # Web UI → http://localhost:8025
+      - "1025:1025"   # SMTP
+    networks: [nova_dev_net]
+
+volumes:
+  nova_dev_postgres:
+  nova_dev_redis:
+  nova_dev_minio:
+
+networks:
+  nova_dev_net:
+    driver: bridge
